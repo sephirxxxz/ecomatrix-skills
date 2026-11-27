@@ -26,7 +26,7 @@
 
 ## 运行与版本
 
-- canonical repo：`~/.pi/agent/skills/evidence-led-research`（git）。
-- `~/.claude/skills/evidence-led-research` 应为软链或同步副本；两份不一致时以 canonical repo 为准。
+- 在 [公司技能库 ecomatrix-skills](https://github.com/sephirxxxz/ecomatrix-skills) 的 `skills/evidence-led-research/` 目录维护和发布本技能。
+- Cursor、Pi 和 Claude 的技能安装目录用于运行。更新以公司技能库中的源码为准。
 - 修改后运行 `scripts/check_skill.sh`，并更新 `CHANGELOG.md` 与 `SKILL.md` frontmatter 的 `metadata.version`。
 - 启动时先处理必需文件缺失和断链。旧任务续接到新 Skill 版本时按 `references/search.md` 记录迁移与复核范围。
