@@ -2,7 +2,7 @@
 name: evidence-led-research
 description: 围绕明确问题检索与核对原始证据，交付可追溯的研究文稿或工艺培训说明。默认使用 TinyFish 搜索与获取原文。适用于材料与工艺机理、技术路线比较、产业化条件分析和行业研究。
 metadata:
-  version: "0.6.1"
+  version: "0.6.2"
 ---
 
 # 证据驱动的研究文稿
