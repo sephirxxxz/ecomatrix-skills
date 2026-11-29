@@ -24,6 +24,7 @@ required=(
   "templates/sources.md"
   "templates/coverage.md"
   "CHANGELOG.md"
+  "scripts/audit_figures.py"
   "scripts/wordcount.py"
   "scripts/make_docx.py"
   "scripts/check_skill.sh"
