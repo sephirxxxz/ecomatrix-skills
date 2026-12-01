@@ -94,7 +94,7 @@ python3 scripts/make_docx.py postprocess report.docx
 - [ ] 字数目标与口径已在 brief 中写明
 - [ ] `wordcount.py` 输出与正文一致
 - [ ] 目录与最终标题一致
-- [ ] 按 `references/review.md` 实跑配图位置计数，待修项已复验；交付件中逐图核对锚段、图注及图内数值
+- [ ] 逐张打开成图核实内容，待修项已在最终版本复验，`scripts/audit_figures.py <报告目录> --final` 已核对图位、文件、图注及逐图审查记录
 - [ ] 数值或图表的条件、口径和必要的证据性质可读，逐行来源已在证据层定位
 - [ ] 最终成品符合约定引用口径，必要署名和内部导航已保留
 - [ ] 附录 A/B/C 与正文引用一致

@@ -9,12 +9,12 @@
 | structure.md | 建立 brief、提纲、写作前 | 内容归属、时序轴与读者问题链、培训和排查写法、开头/结尾、章节准入、体裁与比较 |
 | materials.md | 材料及产业化主题 | 条件可比性、尺度与商业化边界 |
 | presentation.md | 提纲配图阶段及成稿前 | 报告结构、读者版引用呈现、论文式限定表达、图文配合 |
-| figures.md | 决定或制作配图前 | 图型、放置位置、原图/改绘/新绘与内容锁定、许可、图文核验 |
-| figure-style.md | 制作任何新绘或改绘图前 | 全文唯一视觉规范：报告配色（参考配色已校验）、统一投影、字体版式、HTML+SVG 制作与导出、视觉验收 |
-| review.md | 研究计划中识别风险时及交付前 | 对抗性阅读、机制一致性、独立终审、修订复验与放行 |
+| figures.md | 正文留图与制图时 | 图位标记、按上下文生图、原位插图、原图许可与改绘边界 |
+| figure-style.md | 制作任何新绘或改绘图前 | 全文唯一视觉规范：报告配色（参考配色已校验）、统一投影、字体版式、ImageGen 制作与修订、视觉验收 |
+| review.md | 研究计划中识别风险时及交付前 | 对抗性阅读、成图内容审查、机制一致性、独立终审、修订复验与放行 |
 | delivery.md | 定稿与交付前 | 字数口径、DOCX 流水线、验收清单、时间盒 |
 
-`templates/figure-schematic.html` 是新绘示意图的起稿模板（配色变量、共享箭头、卡片结构）。`templates/coverage.md` 用于建立 `_evidence/coverage.md`（覆盖台账）；`templates/sources.md` 用于建立 `_evidence/sources.md`（唯一书目清单和全量书目核对对象）。
+`templates/coverage.md` 用于建立 `_evidence/coverage.md`（覆盖台账）；`templates/sources.md` 用于建立 `_evidence/sources.md`（唯一书目清单和全量书目核对对象）。
 
 ## 扩展规则
 
