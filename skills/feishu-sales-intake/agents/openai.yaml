@@ -1,4 +1,4 @@
 interface:
-  display_name: "飞书销售看板客户录入"
+  display_name: "销售刊本添加客户skill"
   short_description: "按华东模板建立客户项目页，归入销售看板并填入已知联系人及跟进信息"
   default_prompt: "请用 $feishu-sales-intake 把我给的客户资料按华东模板录入飞书销售看板。"
