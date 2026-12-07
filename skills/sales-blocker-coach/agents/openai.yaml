@@ -1,0 +1,4 @@
+interface:
+  display_name: "销售卡点解决skill"
+  short_description: "说一句客户卡在哪里，拿到可以马上做的下一步和一段可直接改用的沟通稿"
+  default_prompt: "请用 $sales-blocker-coach 帮我推进这个卡点：[用一句话说遇到了什么]。给我一个下一步和一段能直接改用的话。"
