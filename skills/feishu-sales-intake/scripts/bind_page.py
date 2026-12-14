@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""Bind a copy of the Huadong sales page to its customer's own Feishu Base."""
+"""Bind the project card to one shared record and keep materials and contacts isolated."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import re
 import subprocess
 import sys
+import time
 
 
 APP = "Demibe9eqax6z2szUeFcHTSFnbd"
 TEMPLATE = "pge21RtnZAgYnCy4"
+MASTER = "TZMzbwkvfan3uYsLluWcMhoPnvb"
+TABLE = "tblk6mkn8lSkY9xu"
+TABLE_NAME = "项目推进总表"
+CARD = "项目档案"
+DETAILS = {"历史材料与版本", "客户关键人情报"}
+MASTER_ARGS = ("--base-token", MASTER, "--table-id", TABLE)
 
 
 def base_call(command, *args):
@@ -40,31 +48,100 @@ def page_widgets(page_id, expected_name):
     return blocks
 
 
-def plan_bindings(template, target, base_token, table_names):
-    if set(template) != set(target):
-        raise ValueError("页面栏目与华东模板不一致，请选用完整的模板页面副本")
-    sources = {block["data_config"].get("base_token") for block in template.values()}
-    if len(sources) != 1 or not all(sources) or base_token in sources:
-        raise ValueError("请确认模板的来源与客户专属底库，二者必须相互独立")
+def page_filter(page_id):
+    return {"conjunction": "and", "conditions": [
+        {"field_name": "项目页标识", "operator": "is", "value": page_id}
+    ]}
+
+
+def plan_bindings(template, target, base_token, table_names, page_id):
+    if set(template) != DETAILS | {CARD} or set(template) != set(target):
+        raise ValueError("页面栏目与华东模板不一致，请核对副本")
+    sources = {template[key]["data_config"].get("base_token") for key in DETAILS}
+    if len(sources) != 1 or not all(sources) or base_token in sources | {MASTER} or MASTER in sources:
+        raise ValueError("华东资料、项目资料和项目主表的数据源须彼此独立")
     source = sources.pop()
     plan = []
     for name, original in template.items():
         block = target[name]
         if (block["type"], block.get("sub_type")) != (original["type"], original.get("sub_type")):
             raise ValueError(f"{name} 的组件类型与模板不符")
-        expected = dict(original["data_config"], base_token=base_token)
         current = block["data_config"]
-        if expected.get("table_name") not in table_names:
-            raise ValueError(f"客户底库缺少 {name} 对应的表 {expected.get('table_name')}")
-        if current.get("base_token") not in (base_token, source):
-            raise ValueError(f"{name} 已指向第三个底库，请确认正在续做哪个项目")
+        config = original["data_config"]
+        if name == CARD:
+            if (config.get("base_token") != MASTER or config.get("table_name") != TABLE_NAME
+                    or config.get("filter") != page_filter(TEMPLATE)):
+                raise ValueError("华东卡片的主表或单项目筛选已变化")
+            expected = dict(current, filter=page_filter(page_id))
+            if (current.get("base_token") != MASTER or current.get("table_name") != TABLE_NAME
+                    or current.get("filter") not in (config["filter"], expected["filter"])):
+                raise ValueError("项目卡片已有其他来源或筛选，请核对项目归属")
+        else:
+            if current.get("table_name") != name or config.get("table_name") != name:
+                raise ValueError(f"{name} 的来源表与栏目不一致")
+            expected = dict(current, base_token=base_token)
+            if name not in table_names:
+                raise ValueError(f"客户底库缺少 {name} 对应的表")
+            if current.get("base_token") not in (base_token, source):
+                raise ValueError(f"{name} 已指向第三个底库，请确认项目归属")
         if current != expected:
             plan.append((name, block["widget_id"], expected))
     return plan
 
 
+def find_rows(field, value):
+    match = {"logic": "and", "conditions": [[field, "==", value]]}
+    result = base_call("+record-list", *MASTER_ARGS, "--format", "json", "--limit", "2",
+                       "--field-id", "客户项目", "--field-id", "项目页标识",
+                       "--field-id", "汇总范围", "--field-id", "项目入口",
+                       "--filter-json", json.dumps(match, ensure_ascii=False))
+    if result["has_more"] or len(result["data"]) > 1:
+        raise ValueError(f"主表中有多条相同的{field}，请先核对记录")
+    if len(result["record_id_list"]) != len(result["data"]):
+        raise ValueError("无法确认主表记录编号")
+    return [(rid, dict(zip(result["fields"], row)))
+            for rid, row in zip(result["record_id_list"], result["data"])]
+
+
+def ensure_row(customer, page_id, apply):
+    matches = find_rows("项目页标识", page_id)
+    if matches:
+        rid, row = matches[0]
+        if row["汇总范围"] != ["在列"]:
+            raise ValueError("该页关联的是模板或已移出的记录，请核对原记录")
+        return rid
+    matches = find_rows("客户项目", customer)
+    if matches:
+        rid, row = matches[0]
+        if row["项目页标识"] or row["项目入口"] or row["汇总范围"] != ["在列"]:
+            raise ValueError("同名记录已有归属或不在总览中，请核对项目")
+    print(("绑定已有主表记录" if matches else "新增主表记录") + f" · {customer}")
+    if not apply:
+        return None
+    fields = {f["name"] for f in base_call("+field-list", *MASTER_ARGS)["fields"]}
+    if not {"客户项目", "项目页标识", "项目入口", "汇总范围"} <= fields:
+        raise ValueError("项目主表缺少名称或绑定字段")
+    label = customer.replace("[", "【").replace("]", "】").replace("\n", " ")
+    patch = {"项目页标识": page_id,
+             "项目入口": f"[{label}](https://fa377mbw2gg.feishu.cn/app/{APP}?pageId={page_id})"}
+    args = ["--record-id", rid] if matches else []
+    if not matches:
+        patch.update({"客户项目": customer, "汇总范围": ["在列"]})
+    base_call("+record-upsert", *MASTER_ARGS, *args, "--json", json.dumps(patch, ensure_ascii=False))
+    for delay in (0, 1, 2, 4):
+        time.sleep(delay)
+        found = find_rows("项目页标识", page_id)
+        if (found and found[0][1]["客户项目"] == customer and found[0][1]["汇总范围"] == ["在列"]
+                and found[0][1]["项目入口"] == patch["项目入口"]):
+            if matches and found[0][0] != rid:
+                raise ValueError("主表记录编号不一致")
+            return found[0][0]
+    raise ValueError("主表写入后尚未回读到对应记录，请先查重再继续")
+
+
 def bind(customer, page_id, base_token, apply):
-    if page_id == TEMPLATE or customer == "华东某化工":
+    if (page_id == TEMPLATE or not re.fullmatch(r"pge[A-Za-z0-9]+", page_id)
+            or not customer.strip() or customer == "华东某化工"):
         raise ValueError("目标必须是客户的页面副本")
     app = base_call("+app-get", "--app-token", APP)
     base = base_call("+base-get", "--base-token", base_token)["base"]
@@ -74,8 +151,10 @@ def bind(customer, page_id, base_token, apply):
     template = page_widgets(TEMPLATE, "华东某化工")
     target = page_widgets(page_id, customer)
     tables = base_call("+table-list", "--base-token", base_token)["tables"]
-    plan = plan_bindings(template, target, base_token, {t["name"] for t in tables})
-    print(f"{customer} · 共 {len(template)} 个栏目，需要绑定 {len(plan)} 个", flush=True)
+    table_names = {t["name"] for t in tables}
+    plan = plan_bindings(template, target, base_token, table_names, page_id)
+    rid = ensure_row(customer, page_id, apply)
+    print(f"{customer} · 主表记录 {rid or '待绑定'} · 需要绑定 {len(plan)} 个栏目", flush=True)
     for name, widget_id, config in plan:
         if apply:
             base_call(
@@ -84,6 +163,8 @@ def bind(customer, page_id, base_token, apply):
                 "--data-config", json.dumps(config, ensure_ascii=False),
             )
         print(f"{'已绑定' if apply else '待绑定'} {name} → {config['table_name']}", flush=True)
+    if apply and plan_bindings(template, page_widgets(page_id, customer), base_token, table_names, page_id):
+        raise ValueError("回读仍有栏目与模板不符，请核对后继续")
 
 
 def main():
