@@ -12,7 +12,9 @@ CUSTOMER = "示例项目"
 
 def widgets():
     blocks = {name: {"type": "view", "widget_id": name,
-                     "data_config": {"base_token": "source", "table_name": name}}
+                     "data_config": {"base_token": bp.MASTER, "table_name": name,
+                                     "filter": bp.widget_filter(name, bp.TEMPLATE),
+                                     "visible_fields": ["自定义字段"]}}
               for name in bp.DETAILS}
     blocks[bp.CARD] = {
         "type": "list", "sub_type": "card", "widget_id": "archive",
@@ -28,9 +30,9 @@ class Bindings(unittest.TestCase):
         self.target = copy.deepcopy(self.template)
 
     def plan(self):
-        return bp.plan_bindings(self.template, self.target, "customer", bp.DETAILS, PAGE)
+        return bp.plan_bindings(self.template, self.target, PAGE)
 
-    def test_switch_only_filter_and_detail_sources(self):
+    def test_change_only_page_filters(self):
         self.target[bp.CARD]["data_config"]["fields"].append("扩展字段")
         plan = self.plan()
         self.assertEqual(len(plan), 3)
@@ -41,7 +43,12 @@ class Bindings(unittest.TestCase):
                 self.assertEqual(config["filter"], bp.page_filter(PAGE))
                 self.assertIn("扩展字段", config["fields"])
             else:
-                self.assertEqual(config["base_token"], "customer")
+                self.assertEqual(config["base_token"], bp.MASTER)
+                self.assertEqual(config["visible_fields"], ["自定义字段"])
+                self.assertEqual(config["filter"]["conditions"][-1]["value"], PAGE)
+                if name == "客户关键人情报":
+                    self.assertEqual(config["filter"]["conditions"][0],
+                                     {"field_name": "姓名", "operator": "isNotEmpty"})
         self.assertEqual(self.plan(), [])
 
     def test_reject_other_project_and_missing_filter(self):
@@ -54,6 +61,33 @@ class Bindings(unittest.TestCase):
         self.target["历史材料与版本"]["data_config"]["base_token"] = "other"
         with self.assertRaises(ValueError):
             self.plan()
+
+    def test_reject_wrong_detail_filter_or_missing_name_guard(self):
+        for condition in (bp.widget_filter("客户关键人情报", "pgeOther"), bp.page_filter(PAGE), None):
+            self.target["客户关键人情报"]["data_config"]["filter"] = condition
+            with self.assertRaises(ValueError):
+                self.plan()
+
+    @patch.object(bp, "base_call")
+    def test_shared_view_id_blocks_write(self, api):
+        pages = [{"page_id": bp.TEMPLATE}, {"page_id": PAGE}]
+        api.return_value = {"page": {"widgets": [{"widget_id": "客户关键人情报"}]}}
+        with self.assertRaisesRegex(ValueError, "重复"):
+            bp.check_view_ids(pages, PAGE, self.plan())
+        api.assert_called_once_with("+app-page-get", "--app-token", bp.APP, "--page-id", bp.TEMPLATE)
+        api.return_value = {"page": {"widgets": [{"widget_id": "archive"}]}}
+        bp.check_view_ids(pages, PAGE, self.plan())
+
+    @patch.object(bp, "base_call")
+    def test_missing_relation(self, api):
+        api.return_value = {"fields": [{"name": "项目页标识", "type": "text"}]}
+        with self.assertRaises(ValueError):
+            bp.check_schema()
+
+    def test_restart_updates_only_remaining_widget(self):
+        for name in (bp.CARD, "历史材料与版本"):
+            self.target[name]["data_config"]["filter"] = bp.widget_filter(name, PAGE)
+        self.assertEqual([n for n, _, _ in self.plan()], ["客户关键人情报"])
 
 
 class Records(unittest.TestCase):

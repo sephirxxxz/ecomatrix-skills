@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the project card to one shared record and keep materials and contacts isolated."""
+"""Bind the three project widgets to shared tables filtered by the same page ID."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -54,39 +54,67 @@ def page_filter(page_id):
     ]}
 
 
-def plan_bindings(template, target, base_token, table_names, page_id):
+def widget_filter(name, page_id):
+    result = page_filter(page_id)
+    if name == "客户关键人情报":
+        result["conditions"].insert(0, {"field_name": "姓名", "operator": "isNotEmpty"})
+    return result
+
+
+def plan_bindings(template, target, page_id):
     if set(template) != DETAILS | {CARD} or set(template) != set(target):
         raise ValueError("页面栏目与华东模板不一致，请核对副本")
-    sources = {template[key]["data_config"].get("base_token") for key in DETAILS}
-    if len(sources) != 1 or not all(sources) or base_token in sources | {MASTER} or MASTER in sources:
-        raise ValueError("华东资料、项目资料和项目主表的数据源须彼此独立")
-    source = sources.pop()
     plan = []
     for name, original in template.items():
         block = target[name]
-        if (block["type"], block.get("sub_type")) != (original["type"], original.get("sub_type")):
-            raise ValueError(f"{name} 的组件类型与模板不符")
+        table = TABLE_NAME if name == CARD else name
+        for item in (original, block):
+            config = item["data_config"]
+            if config.get("base_token") != MASTER or config.get("table_name") != table:
+                raise ValueError(f"{name} 未使用共享库中的{table}")
+            if name == CARD:
+                if (item["type"], item.get("sub_type")) != ("list", "card"):
+                    raise ValueError("项目档案应为卡片")
+            elif item["type"] != "view":
+                raise ValueError(f"{name} 应为原生视图")
+        source_filter = widget_filter(name, TEMPLATE)
+        if original["data_config"].get("filter") != source_filter:
+            raise ValueError(f"华东模板的{name}筛选已变化")
         current = block["data_config"]
-        config = original["data_config"]
-        if name == CARD:
-            if (config.get("base_token") != MASTER or config.get("table_name") != TABLE_NAME
-                    or config.get("filter") != page_filter(TEMPLATE)):
-                raise ValueError("华东卡片的主表或单项目筛选已变化")
-            expected = dict(current, filter=page_filter(page_id))
-            if (current.get("base_token") != MASTER or current.get("table_name") != TABLE_NAME
-                    or current.get("filter") not in (config["filter"], expected["filter"])):
-                raise ValueError("项目卡片已有其他来源或筛选，请核对项目归属")
-        else:
-            if current.get("table_name") != name or config.get("table_name") != name:
-                raise ValueError(f"{name} 的来源表与栏目不一致")
-            expected = dict(current, base_token=base_token)
-            if name not in table_names:
-                raise ValueError(f"客户底库缺少 {name} 对应的表")
-            if current.get("base_token") not in (base_token, source):
-                raise ValueError(f"{name} 已指向第三个底库，请确认项目归属")
-        if current != expected:
-            plan.append((name, block["widget_id"], expected))
+        expected = dict(current, filter=widget_filter(name, page_id))
+        if current == expected:
+            continue
+        if current.get("filter") != source_filter:
+            raise ValueError(f"{name} 已有其他项目或额外筛选，请核对归属")
+        plan.append((name, block["widget_id"], expected))
     return plan
+
+
+def check_view_ids(pages, page_id, plan):
+    # Copied views can share an ID. Updating such an ID can change a different page.
+    pending = {wid for name, wid, _ in plan if name in DETAILS}
+    if not pending:
+        return
+    others = [p["page_id"] for p in pages if p["page_id"] != page_id]
+
+    def conflicts(pid):
+        page = base_call("+app-page-get", "--app-token", APP, "--page-id", pid)["page"]
+        return any(w["widget_id"] in pending for w in page["widgets"])
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        if any(pool.map(conflicts, others)):
+            raise ValueError("资料组件编号与其他页面重复。请在新页面内分别复制关键人和材料组件，"
+                             "保留新副本并移除本页原组件，再重试。")
+
+
+def check_schema():
+    for name in sorted(DETAILS):
+        fields = base_call("+field-list", "--base-token", MASTER, "--table-id", name)["fields"]
+        schema = {f["name"]: f for f in fields}
+        link = schema.get("关联项目", {})
+        if (schema.get("项目页标识", {}).get("type") != "text"
+                or link.get("type") != "link" or link.get("link_table") != TABLE):
+            raise ValueError(f"{name} 缺少项目页标识或未正确关联项目推进总表")
 
 
 def find_rows(field, value):
@@ -139,20 +167,19 @@ def ensure_row(customer, page_id, apply):
     raise ValueError("主表写入后尚未回读到对应记录，请先查重再继续")
 
 
-def bind(customer, page_id, base_token, apply):
+def bind(customer, page_id, apply):
     if (page_id == TEMPLATE or not re.fullmatch(r"pge[A-Za-z0-9]+", page_id)
             or not customer.strip() or customer == "华东某化工"):
         raise ValueError("目标必须是客户的页面副本")
     app = base_call("+app-get", "--app-token", APP)
-    base = base_call("+base-get", "--base-token", base_token)["base"]
-    names = {f"{customer} · 项目底库", f"{customer} · 项目底库（华东模板）"}
-    if base["name"] not in names or base["workspace_token"] != app["workspace_token"]:
-        raise ValueError("底库名称或工作区与客户项目不符，请核对目标资源")
+    page_ids = {p["page_id"] for p in app["pages"]}
+    if not {TEMPLATE, page_id} <= page_ids or MASTER not in app["ref"]:
+        raise ValueError("请核对销售管道中的页面和共享库")
+    check_schema()
     template = page_widgets(TEMPLATE, "华东某化工")
     target = page_widgets(page_id, customer)
-    tables = base_call("+table-list", "--base-token", base_token)["tables"]
-    table_names = {t["name"] for t in tables}
-    plan = plan_bindings(template, target, base_token, table_names, page_id)
+    plan = plan_bindings(template, target, page_id)
+    check_view_ids(app["pages"], page_id, plan)
     rid = ensure_row(customer, page_id, apply)
     print(f"{customer} · 主表记录 {rid or '待绑定'} · 需要绑定 {len(plan)} 个栏目", flush=True)
     for name, widget_id, config in plan:
@@ -163,7 +190,11 @@ def bind(customer, page_id, base_token, apply):
                 "--data-config", json.dumps(config, ensure_ascii=False),
             )
         print(f"{'已绑定' if apply else '待绑定'} {name} → {config['table_name']}", flush=True)
-    if apply and plan_bindings(template, page_widgets(page_id, customer), base_token, table_names, page_id):
+    if apply and plan:
+        for delay in (1, 2, 4):
+            time.sleep(delay)
+            if not plan_bindings(template, page_widgets(page_id, customer), page_id):
+                return
         raise ValueError("回读仍有栏目与模板不符，请核对后继续")
 
 
@@ -171,11 +202,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--customer", required=True, help="与客户页面完全一致的项目名")
     parser.add_argument("--page-id", required=True, help="复制后客户页面的 pageId")
-    parser.add_argument("--base-token", required=True, help="新客户的专属底库 token")
     parser.add_argument("--apply", action="store_true", help="执行绑定，省略时仅读取")
     args = parser.parse_args()
     try:
-        bind(args.customer, args.page_id, args.base_token, args.apply)
+        bind(args.customer, args.page_id, args.apply)
     except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as exc:
         print(f"未完成绑定。{exc}", file=sys.stderr)
         return 1
